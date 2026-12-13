@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mapa del cielo</title>
+<meta name="claude:search" content="Visor de constelaciones en realidad aumentada: apunta el celular al cielo y las líneas de las constelaciones se dibujan sobre la imagen de la cámara. Si no hay cámara, funciona como planetario: arrastra para mirar alrededor, cambia la hora y la ubicación. Fondo nocturno azul profundo con estrellas y líneas doradas, parecido a SkyView o Stellarium.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#070b1d;--ink:#eef1ff;--dim:#9aa3c7;--acc:#ffc861;--line:#7fd3ff;--panel:rgba(10,16,40,.86)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Jost,system-ui,sans-serif;overflow:hidden;touch-action:none}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:22px;padding:0 18px;background:rgba(255,255,255,.12);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.main{background:var(--acc);color:#1a1300;font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#v,#c{position:fixed;inset:0;width:100%;height:100%}
+#v{object-fit:cover;display:none}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:linear-gradient(rgba(7,11,29,.8),transparent);pointer-events:none}
+#top h1{margin:0;font-size:20px;font-weight:600;line-height:1.1}
+#st{font-size:13px;color:var(--dim);text-align:right}
+#aim{position:fixed;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border:1.5px solid rgba(255,200,97,.7);border-radius:50%;pointer-events:none}
+#bot{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(transparent,rgba(7,11,29,.85));display:grid;gap:8px}
+#look{text-align:center;font-size:15px;min-height:24px}
+#look b{color:var(--acc);font-weight:600}
+#btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+</style>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="aim"></div>
+<div id="top"><h1>Mapa del cielo</h1><div id="st"></div></div>
+<div id="bot">
+  <div id="look"></div>
+  <div id="btns">
+    <button id="bAR" type="button">Cámara</button>
+    <button id="bMap" type="button">Solo mapa</button>
+    <button id="bSet" type="button">Ajustes</button>
+  </div>
+</div>
+
+<style>
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:80vh;overflow:auto;background:var(--panel);backdrop-filter:blur(10px);border-radius:20px 20px 0 0;padding:20px 18px calc(env(safe-area-inset-bottom) + 18px);display:none}
+.sheet.on{display:block}
+.sheet h2{margin:0 0 12px;font-size:22px;line-height:1.1}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:14px}
+label{display:grid;gap:4px;font-size:14px;color:var(--dim)}
+input[type=number]{min-height:44px;font-size:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:0 10px}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
+.chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+<div class="sheet" id="set">
+  <h2>Ajustes</h2>
+  <div class="row">
+    <label>Latitud<input id="lat" type="number" step="0.01" inputmode="decimal"></label>
+    <label>Longitud<input id="lon" type="number" step="0.01" inputmode="decimal"></label>
+  </div>
+  <div class="acts" style="margin-bottom:14px"><button id="bGeo" type="button">Usar mi ubicación</button></div>
+  <label>Hora: <span id="tl"></span><input id="tOff" type="range" min="-12" max="12" step="0.25" value="0"></label>
+  <label>Campo de visión: <span id="fl"></span><input id="fov" type="range" min="25" max="110" step="1" value="62"></label>
+  <label class="chk"><input id="nm" type="checkbox" checked> Nombres de estrellas brillantes</label>
+  <label class="chk"><input id="bh" type="checkbox" checked> Mostrar lo que está bajo el horizonte</label>
+  <div class="acts"><button id="bNow" type="button">Volver a ahora</button><button id="bClose" type="button" class="main">Listo</button></div>
+</div>
+
+<style>
+#intro{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 30%,#1b2a66 0%,#070b1d 70%)}
+#intro div{max-width:440px;text-align:center}
+#intro h2{font-size:40px;line-height:1.05;margin:0 0 14px;font-weight:600}
+#intro p{color:var(--dim);margin:0 0 22px}
+#intro .acts{justify-content:center}
+#msg{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 64px);background:var(--panel);border-radius:14px;padding:12px 14px;font-size:14px;display:none}
+</style>
+<div id="intro"><div>
+  <h2>Apunta al cielo</h2>
+  <p>Usa la cámara, la brújula y la hora para dibujar las constelaciones sobre las estrellas reales. Sin cámara, arrastra el mapa para explorar.</p>
+  <div class="acts"><button id="iAR" class="main" type="button">Iniciar con cámara</button><button id="iMap" type="button">Solo mapa</button></div>
+</div></div>
+<div id="msg"></div>
+
+<script>
+{
+const D=Math.PI/180,$=i=>document.getElementById(i);
+/* Estrellas: clave:[AR horas, Dec grados, magnitud, nombre] (J2000) */
+const S={
+bet:[5.919,7.407,.5,'Betelgeuse'],rig:[5.242,-8.202,.13,'Rigel'],bel:[5.419,6.35,1.64,'Bellatrix'],min:[5.533,-.299,2.23,''],aln:[5.604,-1.202,1.69,''],anz:[5.679,-1.943,1.77,''],sai:[5.796,-9.67,2.06,''],mei:[5.585,9.934,3.39,''],
+sir:[6.752,-16.716,-1.46,'Sirio'],mir:[6.378,-17.956,1.98,''],adh:[6.977,-28.972,1.5,'Adhara'],wez:[7.14,-26.393,1.83,''],alu:[7.402,-29.303,2.45,''],fur:[6.338,-30.063,3,''],
+pro:[7.655,5.225,.34,'Proción'],gom:[7.453,8.289,2.89,''],
+cas:[7.577,31.888,1.58,'Cástor'],pol:[7.755,28.026,1.14,'Pólux'],alh:[6.629,16.399,1.93,''],meb:[6.732,25.131,2.98,''],tej:[6.383,22.514,2.87,''],was:[7.335,21.982,3.53,''],mek:[7.068,20.57,3.79,''],prp:[6.248,22.507,3.3,''],
+ald:[4.599,16.509,.85,'Aldebarán'],eln:[5.438,28.608,1.65,''],zta:[5.627,21.142,3,''],ain:[4.477,19.18,3.53,''],gta:[4.33,15.628,3.65,''],dta:[4.382,17.543,3.76,''],lta:[4.011,12.49,3.4,''],alc:[3.791,24.105,2.87,'Pléyades'],
+cap:[5.278,45.998,.08,'Capella'],mkl:[5.992,44.948,1.9,''],tha:[5.995,37.213,2.62,''],has:[4.95,33.166,2.69,''],maz:[5.033,43.823,3,''],
+mrf:[3.405,49.861,1.79,''],alg:[3.136,40.956,2.1,'Algol'],zpe:[3.902,31.884,2.85,''],epe:[3.964,40.01,2.88,''],dpe:[3.715,47.788,3,''],gpe:[3.08,53.506,2.9,''],hpe:[2.845,55.896,3.76,''],
+cph:[.153,59.15,2.27,''],sch:[.675,56.537,2.24,''],gca:[.945,60.717,2.47,''],ruc:[1.43,60.235,2.68,''],seg:[1.907,63.67,3.37,''],
+adm:[21.31,62.586,2.45,''],alf:[21.478,70.561,3.2,''],err:[23.656,77.632,3.2,''],ice:[22.828,66.2,3.5,''],zce:[22.181,58.201,3.35,''],
+alp:[.14,29.091,2.06,''],mrc:[1.162,35.621,2.05,''],alm:[2.065,42.33,2.1,''],dan:[.656,30.861,3.27,''],
+mkb:[23.079,15.205,2.48,''],sht:[23.063,28.083,2.42,''],agn:[.221,15.184,2.83,''],enf:[21.736,9.875,2.38,''],hom:[22.691,10.831,3.4,''],mat:[22.717,30.221,2.95,''],tpe:[22.17,6.198,3.5,''],
+dub:[11.062,61.751,1.79,''],mer:[11.031,56.382,2.37,''],phe:[11.897,53.695,2.44,''],meg:[12.257,57.033,3.31,''],alo:[12.9,55.96,1.77,''],miz:[13.399,54.925,2.27,''],alk:[13.792,49.313,1.86,''],
+pls:[2.53,89.264,1.98,'Polaris'],koc:[14.845,74.155,2.08,''],phk:[15.345,71.834,3,''],dum:[17.537,86.586,4.35,''],eum:[16.766,82.037,4.2,''],zum:[15.734,77.794,4.3,''],hum:[16.292,75.755,4.95,''],
+reg:[10.14,11.967,1.35,'Régulo'],den:[11.818,14.572,2.14,''],agb:[10.333,19.842,2,''],zos:[11.235,20.524,2.56,''],che:[11.237,15.43,3.33,''],hle:[10.122,16.763,3.5,''],adf:[10.278,23.417,3.44,''],ras:[9.879,26.007,3.88,''],ele:[9.764,23.774,2.98,''],
+arc:[14.261,19.182,-.05,'Arturo'],iza:[14.75,27.074,2.37,''],mup:[13.911,18.398,2.68,''],sgn:[14.535,38.308,3.03,''],nek:[15.032,40.391,3.5,''],dbo:[15.258,33.315,3.47,''],rbo:[14.531,30.371,3.58,''],
+spi:[13.42,-11.161,.98,'Espiga'],por:[12.694,-1.449,2.74,''],vin:[13.036,10.959,2.85,''],auv:[12.927,3.398,3.38,''],zan:[12.332,-.667,3.9,''],zvi:[13.578,-.596,3.37,''],bvi:[11.845,1.765,3.6,''],
+ant:[16.49,-26.432,1.06,'Antares'],sha:[17.56,-37.104,1.62,''],sar:[17.622,-42.998,1.86,''],dsc:[16.006,-22.622,2.29,''],acr:[16.091,-19.806,2.62,''],psc:[15.981,-26.114,2.89,''],ssc:[16.353,-25.593,2.9,''],tsc:[16.598,-28.216,2.82,''],esc:[16.836,-34.293,2.29,''],msc:[16.865,-38.047,3,''],zsc:[16.91,-42.362,3.6,''],hsc:[17.203,-43.239,3.3,''],isc:[17.793,-40.127,3,''],ksc:[17.708,-39.03,2.41,''],les:[17.513,-37.296,2.7,''],
+kau:[18.403,-34.385,1.85,''],nun:[18.921,-26.297,2.05,''],asc:[19.044,-29.88,2.6,''],kme:[18.35,-29.828,2.7,''],kbo:[18.466,-25.422,2.8,''],nas:[18.097,-30.424,2.98,''],fsg:[18.761,-26.991,3.17,''],tsg:[19.116,-27.671,3.3,''],
+veg:[18.616,38.784,.03,'Vega'],she:[18.835,33.363,3.5,''],sul:[18.982,32.69,3.25,''],zly:[18.746,37.605,4.3,''],dly:[18.908,36.899,4.3,''],
+dnb:[20.69,45.28,1.25,'Deneb'],sdr:[20.37,40.257,2.23,''],gie:[20.77,33.97,2.48,''],dcy:[19.75,45.131,2.87,''],alb:[19.512,27.96,3.1,''],zcy:[21.216,30.227,3.2,''],hcy:[19.938,35.083,3.9,''],
+atr:[19.846,8.868,.76,'Altair'],tar:[19.771,10.613,2.72,''],als:[19.922,6.407,3.7,''],zaq:[19.09,13.863,2.99,''],daq:[19.425,3.115,3.36,''],laq:[19.104,-4.882,3.4,''],taq:[20.188,-.821,3.2,''],
+aph:[15.578,26.715,2.23,''],bcb:[15.464,29.106,3.7,''],tcb:[15.549,31.359,4.1,''],gcb:[15.712,26.296,3.8,''],dcb:[15.827,26.068,4.6,''],ecb:[15.96,26.878,4.1,''],
+zhe:[16.688,31.603,2.81,''],hhe:[16.715,38.922,3.5,''],phr:[17.251,36.809,3.16,''],ehe:[17.005,30.926,3.9,''],kor:[16.504,21.49,2.77,''],dhe:[17.25,24.839,3.1,''],rsg:[17.244,14.39,3.1,''],
+acx:[12.443,-63.099,.77,'Ácrux'],mim:[12.795,-59.689,1.25,''],gac:[12.519,-57.113,1.59,''],dcr:[12.252,-58.749,2.79,''],
+rkt:[14.66,-60.834,-.27,'Alfa Centauri'],had:[14.064,-60.373,.61,'Hadar'],mnk:[14.111,-36.37,2.06,''],
+can:[6.399,-52.696,-.74,'Canopus'],ach:[1.629,-57.237,.46,'Achernar'],fom:[22.961,-29.622,1.16,'Fomalhaut'],
+ham:[2.12,23.462,2,''],shr:[1.911,20.808,2.64,''],mes:[1.892,19.294,3.9,''],
+elt:[17.943,51.489,2.24,''],rst:[17.507,52.301,2.79,''],gru:[17.892,56.873,3.75,''],ndr:[17.537,55.184,4.9,'']
+};
+/* Constelaciones: [nombre, "a-b a-b ..."] */
+const C=[
+['Orión','mei-bet mei-bel bet-bel bet-anz bel-min min-aln aln-anz anz-sai min-rig'],
+['Can Mayor','mir-sir sir-wez wez-adh wez-alu adh-fur'],
+['Can Menor','pro-gom'],
+['Géminis','cas-meb meb-tej tej-prp pol-was was-mek mek-alh cas-pol'],
+['Tauro','gta-dta dta-ain ain-eln gta-ald ald-zta gta-lta'],
+['Auriga','cap-mkl mkl-tha tha-eln eln-has has-maz maz-cap'],
+['Perseo','hpe-gpe gpe-mrf mrf-dpe dpe-epe epe-zpe mrf-alg'],
+['Casiopea','cph-sch sch-gca gca-ruc ruc-seg'],
+['Cefeo','adm-alf alf-err err-ice ice-zce zce-adm alf-ice'],
+['Andrómeda','alp-dan dan-mrc mrc-alm'],
+['Pegaso','mkb-sht sht-alp alp-agn agn-mkb mkb-hom hom-tpe tpe-enf sht-mat'],
+['Osa Mayor','dub-mer mer-phe phe-meg meg-dub meg-alo alo-miz miz-alk'],
+['Osa Menor','pls-dum dum-eum eum-zum zum-koc koc-phk phk-hum hum-zum'],
+['Leo','reg-hle hle-agb agb-adf adf-ras ras-ele agb-zos zos-den den-che che-reg'],
+['Boyero','arc-iza iza-dbo dbo-nek nek-sgn sgn-rbo rbo-arc arc-mup'],
+['Virgo','spi-por por-zan zan-bvi por-auv auv-vin spi-zvi zvi-auv'],
+['Escorpión','acr-dsc dsc-psc dsc-ssc ssc-ant ant-tsc tsc-esc esc-msc msc-zsc zsc-hsc hsc-sar sar-isc isc-ksc ksc-sha sha-les'],
+['Sagitario','nas-kme kme-kau kau-nas kme-kbo kbo-fsg fsg-kme fsg-nun nun-tsg tsg-asc asc-fsg asc-kau'],
+['Lira','veg-zly zly-she she-sul sul-dly dly-zly'],
+['Cisne','dnb-sdr sdr-hcy hcy-alb sdr-dcy sdr-gie gie-zcy'],
+['Águila','tar-atr atr-als atr-daq daq-laq daq-taq zaq-tar'],
+['Corona Boreal','tcb-bcb bcb-aph aph-gcb gcb-dcb dcb-ecb'],
+['Hércules','zhe-hhe hhe-phr phr-ehe ehe-zhe zhe-kor ehe-dhe dhe-rsg'],
+['Cruz del Sur','acx-gac mim-dcr'],
+['Centauro','rkt-had had-mnk'],
+['Aries','ham-shr shr-mes'],
+['Dragón','rst-elt elt-gru gru-ndr ndr-rst']
+].map(([n,l])=>[n,l.split(' ').map(p=>p.split('-'))]);
+
+const cv=$('c'),cx=cv.getContext('2d'),vid=$('v');
+let W,H,dpr,lat=19.04,lon=-98.21,tOff=0,fov=62,ar=false,vAz=180*D,vAlt=35*D,azCorr=0,showNames=true,showBelow=true;
+let basis=null,camOK=false,sensOK=false;
+try{const s=JSON.parse(localStorage.getItem('cielo')||'{}');if(s.lat!=null){lat=s.lat;lon=s.lon}if(s.fov)fov=s.fov}catch(e){}
+const save=()=>{try{localStorage.setItem('cielo',JSON.stringify({lat,lon,fov}))}catch(e){}};
+
+function size(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;cx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',size);size();
+
+const now=()=>new Date(Date.now()+tOff*36e5);
+function lstDeg(d){const n=d.getTime()/864e5+2440587.5-2451545;return(((280.46061837+360.98564736629*n+lon)%360)+360)%360}
+function vec(ra,dec,L){const ha=(L-ra*15)*D,de=dec*D,la=lat*D;
+  const sa=Math.sin(de)*Math.sin(la)+Math.cos(de)*Math.cos(la)*Math.cos(ha);
+  const alt=Math.asin(Math.max(-1,Math.min(1,sa)));
+  const az=Math.atan2(-Math.sin(ha)*Math.cos(de),Math.sin(de)*Math.cos(la)-Math.cos(de)*Math.sin(la)*Math.cos(ha));
+  return [Math.cos(alt)*Math.sin(az),Math.cos(alt)*Math.cos(az),Math.sin(alt)]}
+const dir=(az,alt)=>[Math.cos(alt)*Math.sin(az),Math.cos(alt)*Math.cos(az),Math.sin(alt)];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=a=>{const l=Math.hypot(...a)||1;return a.map(x=>x/l)};
+
+function manualBasis(){const f=dir(vAz,vAlt),r=[Math.cos(vAz),-Math.sin(vAz),0];return{r,u:cross(r,f),f}}
+
+/* Orientación del dispositivo -> base de la cámara (marco Este-Norte-Arriba) */
+let lastAbs=false;
+function onOri(e,abs){
+  if(e.alpha==null)return;
+  let a=e.alpha;
+  if(e.webkitCompassHeading!=null){a=360-e.webkitCompassHeading}
+  else if(!abs&&lastAbs)return;
+  if(abs)lastAbs=true;
+  sensOK=true;
+  const A=(a*D)+azCorr,B=e.beta*D,G=e.gamma*D;
+  const cA=Math.cos(A),sA=Math.sin(A),cB=Math.cos(B),sB=Math.sin(B),cG=Math.cos(G),sG=Math.sin(G);
+  const c1=[cA*cG-sA*sB*sG,cG*sA+cA*sB*sG,-cB*sG],c2=[-cB*sA,cA*cB,sB],c3=[cG*sA*sB+cA*sG,sA*sG-cA*cG*sB,cB*cG];
+  const ang=((screen.orientation&&screen.orientation.angle)||window.orientation||0)*D;
+  const ca=Math.cos(ang),sa=Math.sin(ang);
+  const r=c1.map((x,i)=>ca*x-sa*c2[i]),u=c1.map((x,i)=>sa*x+ca*c2[i]),f=c3.map(x=>-x);
+  if(!basis){basis={r,u,f};return}
+  const k=.25;
+  basis.f=norm(basis.f.map((x,i)=>x+(f[i]-x)*k));
+  basis.u=norm(basis.u.map((x,i)=>x+(u[i]-x)*k));
+  basis.r=norm(cross(basis.f,basis.u));
+}
+addEventListener('deviceorientationabsolute',e=>onOri(e,true));
+addEventListener('deviceorientation',e=>onOri(e,false));
+
+function msg(t){const m=$('msg');m.textContent=t;m.style.display=t?'block':'none';clearTimeout(msg.t);if(t)msg.t=setTimeout(()=>m.style.display='none',7000)}
+
+async function startAR(){
+  ar=true;$('intro').style.display='none';
+  try{
+    if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      const p=await DeviceOrientationEvent.requestPermission();if(p!=='granted')throw new Error('sensores')}
+  }catch(e){}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    vid.srcObject=s;vid.style.display='block';camOK=true;
+  }catch(e){camOK=false;msg('No pude abrir la cámara aquí. Abre esta página desde una dirección https en el navegador del celular para usar la cámara. Mientras, verás el mapa con fondo nocturno.')}
+  setTimeout(()=>{if(!sensOK){ar=false;msg((camOK?'La cámara funciona, pero ':'')+'no hay acceso a la brújula y el giroscopio. Arrastra con el dedo para mover el mapa.')}},2500);
+}
+function startMap(){ar=false;$('intro').style.display='none';vid.style.display='none';
+  if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}camOK=false}
+$('iAR').onclick=$('bAR').onclick=startAR;
+$('iMap').onclick=$('bMap').onclick=startMap;
+
+/* Arrastre: en mapa mueve la vista; con cámara corrige el norte */
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;const F=(H/2)/Math.tan(fov*D/2);
+  const dx=(e.clientX-drag.x)/F,dy=(e.clientY-drag.y)/F;drag={x:e.clientX,y:e.clientY};
+  if(ar&&sensOK){azCorr+=dx}else{vAz-=dx;vAlt=Math.max(-85*D,Math.min(89*D,vAlt+dy))}});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);
+cv.addEventListener('wheel',e=>{e.preventDefault();fov=Math.max(25,Math.min(110,fov+e.deltaY*.05));syncUI()},{passive:false});
+
+/* Ajustes */
+function syncUI(){$('lat').value=lat;$('lon').value=lon;$('fov').value=fov;$('fl').textContent=Math.round(fov)+'°';
+  $('tOff').value=tOff;$('tl').textContent=now().toLocaleString('es-MX',{weekday:'short',hour:'2-digit',minute:'2-digit'})+(tOff?` (${tOff>0?'+':''}${tOff} h)`:' (ahora)')}
+$('bSet').onclick=()=>{syncUI();$('set').classList.add('on')};
+$('bClose').onclick=()=>$('set').classList.remove('on');
+$('lat').onchange=e=>{const v=parseFloat(e.target.value);if(!isNaN(v)&&Math.abs(v)<=90){lat=v;save()}};
+$('lon').onchange=e=>{const v=parseFloat(e.target.value);if(!isNaN(v)&&Math.abs(v)<=180){lon=v;save()}};
+$('tOff').oninput=e=>{tOff=+e.target.value;syncUI()};
+$('fov').oninput=e=>{fov=+e.target.value;syncUI();save()};
+$('nm').onchange=e=>showNames=e.target.checked;
+$('bh').onchange=e=>showBelow=e.target.checked;
+$('bNow').onclick=()=>{tOff=0;syncUI()};
+$('bGeo').onclick=()=>{if(!navigator.geolocation){msg('Este navegador no da la ubicación. Escríbela a mano.');return}
+  navigator.geolocation.getCurrentPosition(p=>{lat=+p.coords.latitude.toFixed(3);lon=+p.coords.longitude.toFixed(3);save();syncUI();msg('Ubicación actualizada.')},
+  ()=>msg('No se pudo obtener la ubicación aquí. Escribe latitud y longitud a mano.'),{timeout:8000})};
+
+/* Dibujo */
+const CARD=[['N',0],['NE',45],['E',90],['SE',135],['S',180],['SO',225],['O',270],['NO',315]];
+function frame(){
+  const b=(ar&&sensOK&&basis)?basis:manualBasis();
+  const F=(H/2)/Math.tan(fov*D/2),L=lstDeg(now());
+  const proj=v=>{const z=dot(v,b.f);if(z<.08)return null;return[W/2+F*dot(v,b.r)/z,H/2-F*dot(v,b.u)/z,z]};
+  cx.clearRect(0,0,W,H);
+  if(!camOK||!ar){const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#050817');g.addColorStop(1,'#13204d');cx.fillStyle=g;cx.fillRect(0,0,W,H)}
+  /* horizonte */
+  cx.strokeStyle='rgba(120,220,140,.75)';cx.lineWidth=1.5;cx.beginPath();let pen=false;
+  for(let a=0;a<=360;a+=3){const p=proj(dir(a*D,0));if(p){pen?cx.lineTo(p[0],p[1]):cx.moveTo(p[0],p[1]);pen=true}else pen=false}
+  cx.stroke();
+  cx.font='600 15px Jost,sans-serif';cx.textAlign='center';cx.fillStyle='rgba(140,235,160,.95)';
+  for(const[n,a]of CARD){const p=proj(dir(a*D,0));if(p)cx.fillText(n,p[0],p[1]+20)}
+  /* estrellas */
+  const P={};for(const k in S){const s=S[k],v=vec(s[0],s[1],L);P[k]={v,p:proj(v),below:v[2]<0}}
+  cx.lineWidth=1.4;
+  let best=null;
+  for(const[name,ls]of C){
+    let sx=0,sy=0,n=0;
+    for(const[a,c]of ls){const A=P[a],B=P[c];if(!A||!B||!A.p||!B.p)continue;
+      if(A.below&&B.below&&!showBelow)continue;
+      cx.strokeStyle=(A.below||B.below)?'rgba(127,211,255,.25)':'rgba(127,211,255,.7)';
+      cx.beginPath();cx.moveTo(A.p[0],A.p[1]);cx.lineTo(B.p[0],B.p[1]);cx.stroke();
+      sx+=A.p[0]+B.p[0];sy+=A.p[1]+B.p[1];n+=2}
+    if(n){const x=sx/n,y=sy/n,d=Math.hypot(x-W/2,y-H/2);
+      cx.font='500 14px Jost,sans-serif';cx.fillStyle='rgba(255,200,97,.95)';cx.fillText(name,x,y);
+      if(!best||d<best.d)best={d,name}}
+  }
+  let star=null;
+  for(const k in P){const{p,below}=P[k],s=S[k];if(!p||(below&&!showBelow))continue;
+    const r=Math.max(1.2,(4.6-s[2])*1.25);
+    cx.globalAlpha=below?.35:1;cx.fillStyle='#fff';cx.beginPath();cx.arc(p[0],p[1],r,0,7);cx.fill();
+    if(s[2]<1.7){cx.fillStyle='rgba(255,255,255,.18)';cx.beginPath();cx.arc(p[0],p[1],r*2.4,0,7);cx.fill()}
+    if(showNames&&s[3]){cx.font='13px Jost,sans-serif';cx.fillStyle='#dfe6ff';cx.textAlign='left';cx.fillText(s[3],p[0]+r+5,p[1]-r-2);cx.textAlign='center'}
+    cx.globalAlpha=1;
+    const d=Math.hypot(p[0]-W/2,p[1]-H/2);if(s[3]&&d<70&&(!star||d<star.d))star={d,n:s[3]}}
+  /* textos */
+  const look=$('look');
+  const t=best&&best.d<Math.min(W,H)*.35?`Apuntas a <b>${best.name}</b>`+(star?` · ${star.n}`:''):(star?`<b>${star.n}</b>`:'');
+  if(look.innerHTML!==t)look.innerHTML=t;
+  const fAz=((Math.atan2(b.f[0],b.f[1])/D)+360)%360,fAlt=Math.asin(Math.max(-1,Math.min(1,b.f[2])))/D;
+  $('st').textContent=`${ar&&sensOK?'Cámara':'Mapa'} · az ${Math.round(fAz)}° alt ${Math.round(fAlt)}°`+(ar&&sensOK?' · arrastra para alinear':'');
+  requestAnimationFrame(frame);
+}
+syncUI();requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
